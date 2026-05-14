@@ -1,9 +1,10 @@
 import { ethers } from "ethers";
-import { Context, Telegraf } from "telegraf";
+import { Context, Markup, Telegraf } from "telegraf";
 import { chains, chainKeys, parseChain } from "./chains.js";
 import { config } from "./config.js";
 import {
   addWallet,
+  generateAccessCode,
   getAlertCount,
   getFreeUsers,
   getOrCreateAlertRecipients,
@@ -23,6 +24,39 @@ import { SmartAlert } from "./types.js";
 const selectedChainByUser = new Map<number, string>();
 
 export const bot = new Telegraf(config.telegramBotToken);
+
+function mainKeyboard() {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback("Start Free", "start_free"), Markup.button.callback("My ID", "my_id")],
+    [Markup.button.callback("My Plan", "my_plan"), Markup.button.callback("Subscribe", "subscribe")],
+    [Markup.button.callback("Get Access Code", "access_code"), Markup.button.url("Join Discord", config.discordUrl)],
+    [Markup.button.callback("Latest Demo Alert", "demo_alert")]
+  ]);
+}
+
+function subscribeMessage() {
+  return [
+    "WalletHunter X Premium",
+    "",
+    "Free:",
+    "- Demo alerts",
+    "- Delayed and blurred intelligence",
+    "- Limited terminal view",
+    "",
+    "Premium:",
+    "- Real-time smart money alerts",
+    "- Token intelligence, liquidity, market cap, volume",
+    "- Wallet reputation and confidence signals",
+    "- Full terminal access with chart and explorer links",
+    "",
+    "Private Desk:",
+    "- Custom wallet lists",
+    "- Private bot setup",
+    "- Custom alerts and group access",
+    "",
+    "Premium access is currently approved through our official Discord desk. Join Discord, submit payment proof, and an operator will approve your access."
+  ].join("\n");
+}
 
 function telegramId(ctx: Context): string | undefined {
   return ctx.from?.id?.toString();
@@ -58,14 +92,12 @@ bot.start((ctx) => {
   }
 
   return ctx.reply([
-    "🚨 WalletHunter X",
+    "Welcome to WalletHunter X — your smart money intelligence terminal.",
     "",
-    "Real-time smart money alerts for Base, BSC, and Ethereum.",
+    "Track high-conviction wallets across Base, BSC, and Ethereum before the market reacts.",
     "",
-    "Track profitable wallets. Catch early buys. Monitor sells. Move faster than the crowd.",
-    "",
-    "Use /plans to view access tiers or /demo to preview an alert."
-  ].join("\n"));
+    "Use the buttons below to get your Telegram ID, review your plan, subscribe, or preview a demo alert."
+  ].join("\n"), mainKeyboard());
 });
 
 bot.help((ctx) => ctx.reply([
@@ -73,8 +105,11 @@ bot.help((ctx) => ctx.reply([
   "",
   "User:",
   "/myplan - view your access level",
+  "/myid - get your Telegram ID",
   "/plans - compare free and premium",
-  "/premium - premium access details",
+  "/subscribe - premium access details",
+  "/accesscode - get your terminal access code",
+  "/resetaccesscode - rotate your access code",
   "/demo - preview a smart money alert",
   "/status - tracker status",
   "",
@@ -86,7 +121,7 @@ bot.help((ctx) => ctx.reply([
   "/removewalletchain bsc 0x...",
   "/removeallwallets [base|bsc|ethereum]",
   "/listwallets",
-  "/makepremium telegramId",
+  "/makepremium telegramId durationDays",
   "/removepremium telegramId",
   "/testalert",
   "/debugwallet 0x...",
@@ -247,10 +282,13 @@ bot.command("premium", (ctx) => ctx.reply([
   "",
   "Premium members receive real-time smart money alerts with wallet labels, token contracts, amounts, estimated USD values, liquidity, market caps, chart links, and transaction links.",
   "",
-  "Contact the admin to activate premium access."
+  "Premium access is currently approved through our official Discord desk."
 ].join("\n")));
 
-bot.command("subscribe", (ctx) => ctx.reply("Use /premium for access details and /plans to compare tiers."));
+bot.command("subscribe", (ctx) => ctx.reply(subscribeMessage(), Markup.inlineKeyboard([
+  [Markup.button.url("Join Discord", config.discordUrl)],
+  [Markup.button.url("Submit Payment Proof", config.paymentUrl)]
+])));
 
 bot.command("plans", (ctx) => ctx.reply([
   "WalletHunter X Plans",
@@ -265,30 +303,71 @@ bot.command("plans", (ctx) => ctx.reply([
   "- DexScreener chart links",
   "- Base, BSC, and Ethereum tracking",
   "",
-  "Admin:",
-  "- Wallet management",
-  "- User upgrades",
-  "- Broadcast and testing tools"
+  "Private Desk:",
+  "- Custom wallet lists",
+  "- Private bot setup",
+  "- Custom alerts and group access",
+  "",
+  "Premium access is currently approved through our official Discord desk."
 ].join("\n")));
+
+bot.command("myid", (ctx) => {
+  const id = telegramId(ctx);
+  return ctx.reply(id ? `Your Telegram ID is: ${id}` : "Unable to read your Telegram ID.");
+});
 
 bot.command("myplan", (ctx) => {
   const id = telegramId(ctx);
   if (!id) return ctx.reply("Unable to read your Telegram ID.");
 
   const user = getUser(id);
-  return ctx.reply(`Your WalletHunter X plan: ${user?.plan ?? "free"}`);
+  return ctx.reply([
+    `Your WalletHunter X plan: ${user?.plan ?? "free"}`,
+    user?.premiumExpiresAt ? `Premium expires: ${new Date(user.premiumExpiresAt).toUTCString()}` : undefined
+  ].filter(Boolean).join("\n"));
 });
 
 bot.command("demo", (ctx) => ctx.reply(formatAlert(sampleAlert()), { link_preview_options: { is_disabled: true } }));
 
+bot.command("accesscode", (ctx) => {
+  const id = telegramId(ctx);
+  if (!id) return ctx.reply("Unable to read your Telegram ID.");
+
+  const user = getUser(id);
+  if (!user || (user.plan !== "premium" && user.plan !== "admin")) {
+    return ctx.reply([
+      "Access codes are available to premium members.",
+      "",
+      "Use /subscribe to upgrade through the official Discord desk."
+    ].join("\n"), Markup.inlineKeyboard([[Markup.button.url("Join Discord", config.discordUrl)]]));
+  }
+
+  const code = user.accessCodeHash ? "Your existing access code is already active. Use /resetaccesscode to rotate it." : `Your WalletHunter X access code:\n\n${generateAccessCode(id)}`;
+  return ctx.reply(code);
+});
+
+bot.command("resetaccesscode", (ctx) => {
+  const id = telegramId(ctx);
+  if (!id) return ctx.reply("Unable to read your Telegram ID.");
+
+  const user = getUser(id);
+  if (!user || (user.plan !== "premium" && user.plan !== "admin")) {
+    return ctx.reply("Only premium members can reset terminal access codes. Use /subscribe to upgrade.");
+  }
+
+  return ctx.reply(`New WalletHunter X access code:\n\n${generateAccessCode(id)}`);
+});
+
 bot.command("makepremium", (ctx) => {
   if (!requireAdmin(ctx)) return;
 
-  const [, targetId] = commandText(ctx).trim().split(/\s+/);
-  if (!targetId) return ctx.reply("Usage: /makepremium telegramId");
+  const [, targetId, durationValue] = commandText(ctx).trim().split(/\s+/);
+  const durationDays = durationValue ? Number(durationValue) : 30;
+  if (!targetId || !Number.isFinite(durationDays) || durationDays <= 0) return ctx.reply("Usage: /makepremium telegramId durationDays");
 
-  setUserPlan(targetId, "premium");
-  return ctx.reply(`User ${targetId} upgraded to premium.`);
+  setUserPlan(targetId, "premium", null, durationDays);
+  const code = generateAccessCode(targetId);
+  return ctx.reply(`User ${targetId} upgraded to premium for ${durationDays} day(s).\n\nAccess code:\n${code}`);
 });
 
 bot.command("removepremium", (ctx) => {
@@ -299,6 +378,34 @@ bot.command("removepremium", (ctx) => {
 
   setUserPlan(targetId, "free");
   return ctx.reply(`User ${targetId} moved to free.`);
+});
+
+bot.action("start_free", (ctx) => ctx.answerCbQuery("Use /start and /demo to preview WalletHunter X."));
+bot.action("my_id", (ctx) => {
+  void ctx.answerCbQuery();
+  return ctx.reply(`Your Telegram ID is: ${telegramId(ctx) ?? "unavailable"}`);
+});
+bot.action("my_plan", (ctx) => {
+  void ctx.answerCbQuery();
+  const id = telegramId(ctx);
+  const user = id ? getUser(id) : undefined;
+  return ctx.reply(`Your WalletHunter X plan: ${user?.plan ?? "free"}`);
+});
+bot.action("subscribe", (ctx) => {
+  void ctx.answerCbQuery();
+  return ctx.reply(subscribeMessage(), Markup.inlineKeyboard([[Markup.button.url("Join Discord", config.discordUrl)]]));
+});
+bot.action("access_code", (ctx) => {
+  void ctx.answerCbQuery();
+  const id = telegramId(ctx);
+  if (!id) return ctx.reply("Unable to read your Telegram ID.");
+  const user = getUser(id);
+  if (!user || (user.plan !== "premium" && user.plan !== "admin")) return ctx.reply("Upgrade to premium to receive a terminal access code.", Markup.inlineKeyboard([[Markup.button.url("Join Discord", config.discordUrl)]]));
+  return ctx.reply(user.accessCodeHash ? "An access code is already active. Use /resetaccesscode to rotate it." : `Your WalletHunter X access code:\n\n${generateAccessCode(id)}`);
+});
+bot.action("demo_alert", (ctx) => {
+  void ctx.answerCbQuery();
+  return ctx.reply(formatAlert(sampleAlert()), { link_preview_options: { is_disabled: true } });
 });
 
 bot.command("testalert", async (ctx) => {

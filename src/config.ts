@@ -13,9 +13,11 @@ export const config = {
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN!,
   adminTelegramId: process.env.ADMIN_TELEGRAM_ID!,
   adminAccessCode: process.env.ADMIN_ACCESS_CODE!,
-  memberAccessCode: process.env.MEMBER_ACCESS_CODE ?? "WalletHuntermember",
   sessionSecret: process.env.SESSION_SECRET ?? `${process.env.ADMIN_ACCESS_CODE}:${process.env.TELEGRAM_BOT_TOKEN}`,
   port: Number(process.env.PORT ?? 3000),
+  discordUrl: process.env.DISCORD_URL ?? "https://discord.com",
+  twitterUrl: process.env.TWITTER_URL ?? "https://x.com",
+  paymentUrl: process.env.PAYMENT_URL ?? "https://discord.com",
   rpcWss: {
     base: process.env.BASE_RPC_WSS,
     bsc: process.env.BSC_RPC_WSS,

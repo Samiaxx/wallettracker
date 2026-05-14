@@ -1,21 +1,47 @@
 # WalletHunter X
 
-WalletHunter X is a premium Telegram smart money tracker for EVM chains. It monitors watched wallets on Base, BSC, and Ethereum, classifies BUY / SELL / TRANSFER activity, enriches alerts with DexScreener market data, and sends real-time Telegram alerts to premium users.
+WalletHunter X is a customer-ready crypto intelligence SaaS for tracking high-conviction wallet activity across Base, BSC, and Ethereum. It combines a public marketing site, member terminal, Telegram bot, Discord-led premium approval flow, and internal operator dashboard.
 
-## Product Features
+## Product Surface
 
-- Premium Telegram alert experience
-- Real-time WebSocket tracking for Base, BSC, and Ethereum
-- Watched-wallet ERC20 transfer subscriptions
-- Native ETH/BNB transfer detection
-- Receipt-level BUY / SELL / TRANSFER classification
-- DexScreener token name, symbol, price, liquidity, market cap, DEX, and chart links
-- SQLite MVP database with wallets, alerts, and users
-- Premium access model with free, premium, and admin plans
-- Admin commands for wallet management, premium upgrades, broadcasts, and test alerts
-- Modern dashboard at `/`
-- Health endpoint at `/health`
-- Render-ready deployment config
+- Public homepage with hero, live terminal preview, supported chains, features, pricing, FAQ, risk disclaimer, and premium footer.
+- Member login with Telegram ID plus hashed access-code authentication.
+- Terminal dashboard with DEMO/LIVE alert labels, smart wallet leaderboard, chain filters, trending tokens, token intelligence, premium locks for free users, and unrestricted admin view.
+- Internal admin dashboard at `/admin` with users, plans, subscriptions, watched wallets, alerts, bot/RPC/database status, premium upgrade/revoke, access-code generation, broadcast, and system logs.
+- Styled legal pages: `/terms`, `/privacy`, and `/risk`.
+
+## Customer Flow
+
+1. User opens the Telegram bot.
+2. User sends `/start`.
+3. User sends `/myid`.
+4. User sends `/subscribe`.
+5. User completes payment through the official Discord desk and submits proof.
+6. Operator approves premium access with `/makepremium telegramId durationDays` or the admin dashboard.
+7. User receives an access code.
+8. User logs into `/login` with Telegram ID and access code.
+
+Premium access is currently approved through the official Discord desk. Stripe, crypto payment, and automated checkout are prepared as future payment paths.
+
+## Plans
+
+Free:
+- Demo alerts
+- Delayed or blurred intelligence
+- Limited wallet and terminal view
+
+Premium:
+- Real-time alerts
+- Token intelligence
+- Wallet reputation
+- Chart and explorer links
+- Full terminal access
+
+Private Desk:
+- Custom wallet lists
+- Private bot setup
+- Custom alerts
+- Group access
 
 ## Telegram Commands
 
@@ -24,9 +50,12 @@ User commands:
 ```text
 /start
 /help
+/myid
 /myplan
 /plans
-/premium
+/subscribe
+/accesscode
+/resetaccesscode
 /demo
 /status
 ```
@@ -41,52 +70,36 @@ Admin commands:
 /removewalletchain base|bsc|ethereum 0x...
 /removeallwallets [base|bsc|ethereum]
 /listwallets
-/makepremium telegramId
+/makepremium telegramId durationDays
 /removepremium telegramId
 /testalert
 /debugwallet 0x...
 /broadcast message
 ```
 
-## Alert Format
+## Data Model
 
-Premium users receive alerts like:
+Core tables:
 
-```text
-🚨 WalletHunter X Smart Money Alert
-
-Wallet: SmartWallet1
-Action: BUY
-Chain: BSC
-Token: PEPE
-Contract: 0x...
-Amount: 2,500,000 PEPE
-Value: $143.20
-Liquidity: $82,000
-Market Cap: $540,000
-DEX: PancakeSwap
-Chart: DexScreener link
-Tx: BscScan link
-```
-
-Free users only receive demo and delayed limited alerts.
+- `users`: Telegram account, plan, hashed access code, premium expiry, created time, last login.
+- `wallets`: watched wallets, unique by `chain + address`.
+- `alerts`: saved wallet alerts with action, token, market data, chart, explorer, and DEMO/LIVE source.
+- `subscriptions`: manual subscription events.
+- `access_codes`: access-code hashes and revocation history.
+- `system_logs`: operator and system activity.
 
 ## Environment Variables
 
-Copy `.env.example` to `.env`:
-
-```bash
-cp .env.example .env
-```
-
-Then fill:
+Copy `.env.example` to `.env` and fill the values:
 
 ```env
 TELEGRAM_BOT_TOKEN=
 ADMIN_TELEGRAM_ID=
 ADMIN_ACCESS_CODE=
-MEMBER_ACCESS_CODE=
 SESSION_SECRET=
+DISCORD_URL=
+TWITTER_URL=
+PAYMENT_URL=
 BASE_RPC_WSS=
 BSC_RPC_WSS=
 ETH_RPC_WSS=
@@ -96,97 +109,50 @@ BASESCAN_API_KEY=
 PORT=3000
 ```
 
-Use WebSocket RPC URLs, not HTTPS URLs. For Alchemy, convert:
-
-```text
-https://eth-mainnet.g.alchemy.com/v2/YOUR_KEY
-```
-
-to:
-
-```text
-wss://eth-mainnet.g.alchemy.com/v2/YOUR_KEY
-```
+Use WebSocket RPC URLs, not HTTPS URLs.
 
 ## Local Development
 
 ```bash
 npm install
 npm run build
-npm start
+npm run dev
 ```
 
 Open:
 
-- Public landing page: `http://localhost:3000/`
+- Homepage: `http://localhost:3000/`
 - Member login: `http://localhost:3000/login`
-- Member terminal: `http://localhost:3000/terminal`
+- Terminal: `http://localhost:3000/terminal`
 - Admin login: `http://localhost:3000/admin/login`
 - Admin dashboard: `http://localhost:3000/admin`
+- Terms: `http://localhost:3000/terms`
+- Privacy: `http://localhost:3000/privacy`
+- Risk: `http://localhost:3000/risk`
 - Health: `http://localhost:3000/health`
-
-For development reload:
-
-```bash
-npm run dev
-```
 
 ## Render Deployment
 
 1. Push the project to GitHub.
-2. Create a new Render Web Service.
+2. Create a Render Web Service or use `render.yaml`.
 3. Use:
    - Build Command: `npm install && npm run build`
    - Start Command: `npm start`
    - Health Check Path: `/health`
-4. Add every variable from `.env.example` in Render Environment Variables.
+4. Add every variable from `.env.example` in Render environment variables.
 5. Deploy.
 
-`render.yaml` is included for blueprint-style setup.
-
-## Operating The Bot
-
-1. Start the bot in Telegram with `/start`.
-2. Add yourself as admin using `ADMIN_TELEGRAM_ID`.
-3. Select a default chain for normal wallet additions:
-
-```text
-/setchain bsc
-```
-
-4. Add wallets:
-
-```text
-/addwallet 0xWalletAddress SmartWallet1
-```
-
-You can also add or remove a wallet on a specific chain without relying on the selected default:
-
-```text
-/addwalletchain bsc 0xWalletAddress SmartWallet1
-/removewalletchain bsc 0xWalletAddress
-```
-
-Wallets are tracked as a unique `chain + address` pair. The same address can be tracked separately on Base, BSC, and Ethereum.
-
-5. Upgrade paid users:
-
-```text
-/makepremium 123456789
-```
-
-6. Test the alert format:
-
-```text
-/testalert
-```
-
-## Security
+## Security Notes
 
 - Never commit `.env`.
-- Rotate any Telegram or RPC API key that has been pasted into chat or logs.
-- Use premium/admin plan checks before sending full real-time alert data.
-- Keep Render environment variables private.
-- Admin dashboard login requires both `ADMIN_TELEGRAM_ID` and `ADMIN_ACCESS_CODE`.
-- Member login uses `MEMBER_ACCESS_CODE`; free members see limited terminal data and premium/admin sessions see full terminal data.
-- Set a long random `SESSION_SECRET` in production so signed web sessions cannot be forged.
+- Access codes are hashed before storage.
+- Sessions are signed with `SESSION_SECRET`.
+- Admin login requires `ADMIN_TELEGRAM_ID` and `ADMIN_ACCESS_CODE`.
+- Admin access is not promoted in the public navbar.
+- Free users see limited/demo data; premium and admin users see full terminal data.
+- DEMO alerts are labeled DEMO and real saved alerts are labeled LIVE.
+- Rotate Telegram, RPC, and admin secrets if exposed.
+
+## Legal
+
+WalletHunter X is an informational and analytical platform. It is not financial advice, investment advice, trading advice, legal advice, or tax advice. Crypto markets are volatile and users are responsible for their own decisions.

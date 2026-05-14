@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextFunction, Request, Response } from "express";
 import { config } from "./config.js";
-import { getUser, setUserPlan } from "./db.js";
+import { generateAccessCode, getUser, markUserLogin, setUserPlan, verifyAccessCode } from "./db.js";
 
 export type SessionRole = "admin" | "premium" | "free";
 
@@ -88,13 +88,18 @@ export function isAdminLogin(telegramId: string, accessCode: string): boolean {
 }
 
 export function memberLoginRole(telegramId: string, accessCode: string): "free" | "premium" | undefined {
-  if (!telegramId || accessCode !== config.memberAccessCode) return undefined;
+  if (!telegramId || !accessCode) return undefined;
 
   const user = getUser(telegramId);
   if (!user) {
     setUserPlan(telegramId, "free");
-    return "free";
+    generateAccessCode(telegramId);
+    return undefined;
   }
+
+  if (!verifyAccessCode(telegramId, accessCode)) return undefined;
+
+  markUserLogin(telegramId);
 
   return user.plan === "premium" || user.plan === "admin" ? "premium" : "free";
 }

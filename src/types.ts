@@ -2,7 +2,7 @@ export type ChainKey = "base" | "bsc" | "ethereum";
 
 export type UserPlan = "free" | "premium" | "admin";
 
-export type AlertType = "BUY" | "SELL" | "TRANSFER";
+export type AlertType = "BUY" | "SELL" | "TRANSFER" | "TOKEN_RECEIVE" | "TOKEN_SEND" | "NEW_WALLET_ACTIVITY";
 
 export interface WalletRecord {
   id: number;
@@ -20,6 +20,8 @@ export interface UserRecord {
   plan: UserPlan;
   createdAt: string;
   premiumExpiresAt?: string | null;
+  accessCodeHash?: string | null;
+  lastLoginAt?: string | null;
 }
 
 export interface TokenMarketData {
@@ -48,6 +50,8 @@ export interface SmartAlert {
   type: AlertType;
   explorerUrl: string;
   market?: TokenMarketData;
+  createdAt?: string;
+  source?: "live" | "demo";
 }
 
 export interface AlertRecord {
@@ -62,5 +66,28 @@ export interface AlertRecord {
   type: AlertType;
   explorerUrl: string | null;
   chartUrl: string | null;
+  createdAt: string;
+  source?: "live" | "demo" | null;
+  liquidityUsd?: number | null;
+  marketCap?: number | null;
+  volume24h?: number | null;
+  dexId?: string | null;
+}
+
+export interface SubscriptionRecord {
+  id: number;
+  telegramId: string;
+  plan: UserPlan;
+  status: "active" | "expired" | "revoked" | "manual_review";
+  startedAt: string;
+  expiresAt: string | null;
+  source: string;
+}
+
+export interface SystemLogRecord {
+  id: number;
+  level: "info" | "warn" | "error";
+  message: string;
+  context: string | null;
   createdAt: string;
 }

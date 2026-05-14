@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import initSqlJs, { Database, SqlValue } from "sql.js";
-import { AlertRecord, ChainKey, SmartAlert, UserPlan, UserRecord, WalletRecord } from "./types.js";
+import { AlertRecord, ChainKey, SmartAlert, SubscriptionRecord, SystemLogRecord, UserPlan, UserRecord, WalletRecord } from "./types.js";
 
 const dataDir = path.resolve(process.cwd(), "data");
 fs.mkdirSync(dataDir, { recursive: true });
@@ -38,6 +39,11 @@ export async function initDb() {
       type TEXT NOT NULL,
       explorerUrl TEXT,
       chartUrl TEXT,
+      liquidityUsd REAL,
+      marketCap REAL,
+      volume24h REAL,
+      dexId TEXT,
+      source TEXT NOT NULL DEFAULT 'live',
       createdAt TEXT NOT NULL,
       PRIMARY KEY (txHash, wallet, token, chain, type)
     );
@@ -46,7 +52,36 @@ export async function initDb() {
       telegramId TEXT PRIMARY KEY,
       username TEXT,
       plan TEXT NOT NULL,
+      accessCodeHash TEXT,
       premiumExpiresAt TEXT,
+      createdAt TEXT NOT NULL,
+      lastLoginAt TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      telegramId TEXT NOT NULL,
+      plan TEXT NOT NULL,
+      status TEXT NOT NULL,
+      startedAt TEXT NOT NULL,
+      expiresAt TEXT,
+      source TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS access_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      telegramId TEXT NOT NULL,
+      codeHash TEXT NOT NULL,
+      createdAt TEXT NOT NULL,
+      expiresAt TEXT,
+      revokedAt TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS system_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      level TEXT NOT NULL,
+      message TEXT NOT NULL,
+      context TEXT,
       createdAt TEXT NOT NULL
     );
   `);
@@ -59,7 +94,14 @@ export async function initDb() {
   ensureColumn("alerts", "valueUsd", "REAL");
   ensureColumn("alerts", "explorerUrl", "TEXT");
   ensureColumn("alerts", "chartUrl", "TEXT");
+  ensureColumn("alerts", "liquidityUsd", "REAL");
+  ensureColumn("alerts", "marketCap", "REAL");
+  ensureColumn("alerts", "volume24h", "REAL");
+  ensureColumn("alerts", "dexId", "TEXT");
+  ensureColumn("alerts", "source", "TEXT NOT NULL DEFAULT 'live'");
+  ensureColumn("users", "accessCodeHash", "TEXT");
   ensureColumn("users", "premiumExpiresAt", "TEXT");
+  ensureColumn("users", "lastLoginAt", "TEXT");
 
   persist();
 }
@@ -221,9 +263,9 @@ export function saveAlert(alert: SmartAlert) {
   database().run(`
     INSERT OR IGNORE INTO alerts (
       txHash, wallet, walletLabel, token, tokenSymbol, amount, valueUsd,
-      chain, type, explorerUrl, chartUrl, createdAt
+      chain, type, explorerUrl, chartUrl, liquidityUsd, marketCap, volume24h, dexId, source, createdAt
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     alert.txHash,
     alert.wallet.toLowerCase(),
@@ -236,7 +278,12 @@ export function saveAlert(alert: SmartAlert) {
     alert.type,
     alert.explorerUrl,
     alert.market?.chartUrl ?? null,
-    new Date().toISOString()
+    alert.market?.liquidityUsd ?? null,
+    alert.market?.marketCap ?? null,
+    alert.market?.volume24h ?? null,
+    alert.market?.dexId ?? null,
+    alert.source ?? "live",
+    alert.createdAt ?? new Date().toISOString()
   ]);
   database().run(`
     UPDATE wallets
@@ -287,19 +334,93 @@ export function getUser(telegramId: string): UserRecord | undefined {
   const user = selectOne<UserRecord>("SELECT * FROM users WHERE telegramId = ?", [telegramId]);
   if (user?.plan === "premium" && user.premiumExpiresAt && new Date(user.premiumExpiresAt).getTime() < Date.now()) {
     setUserPlan(telegramId, "free", user.username);
+    logSystem("warn", `Premium expired for ${telegramId}`, "subscription");
     return { ...user, plan: "free", premiumExpiresAt: null };
   }
 
   return user;
 }
 
-export function setUserPlan(telegramId: string, plan: UserPlan, username?: string | null) {
+export function setUserPlan(telegramId: string, plan: UserPlan, username?: string | null, durationDays?: number) {
+  const premiumExpiresAt = plan === "premium" && durationDays
+    ? new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString()
+    : plan === "premium"
+      ? null
+      : null;
+
   database().run(`
-    INSERT INTO users (telegramId, username, plan, createdAt)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(telegramId) DO UPDATE SET plan = excluded.plan, username = COALESCE(excluded.username, users.username)
-  `, [telegramId, username ?? null, plan, new Date().toISOString()]);
+    INSERT INTO users (telegramId, username, plan, premiumExpiresAt, createdAt)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(telegramId) DO UPDATE SET
+      plan = excluded.plan,
+      premiumExpiresAt = excluded.premiumExpiresAt,
+      username = COALESCE(excluded.username, users.username)
+  `, [telegramId, username ?? null, plan, premiumExpiresAt, new Date().toISOString()]);
+
+  database().run(`
+    INSERT INTO subscriptions (telegramId, plan, status, startedAt, expiresAt, source)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `, [telegramId, plan, plan === "free" ? "revoked" : "active", new Date().toISOString(), premiumExpiresAt, "manual"]);
+
+  logSystem("info", `Plan changed for ${telegramId} to ${plan}${durationDays ? ` for ${durationDays} days` : ""}`, "subscription");
   persist();
+}
+
+export function markUserLogin(telegramId: string) {
+  database().run("UPDATE users SET lastLoginAt = ? WHERE telegramId = ?", [new Date().toISOString(), telegramId]);
+  persist();
+}
+
+export function hashAccessCode(code: string): string {
+  return crypto.createHash("sha256").update(code).digest("hex");
+}
+
+export function generateAccessCode(telegramId: string): string {
+  const code = `WHX-${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+  const codeHash = hashAccessCode(code);
+  const now = new Date().toISOString();
+
+  database().run("UPDATE access_codes SET revokedAt = ? WHERE telegramId = ? AND revokedAt IS NULL", [now, telegramId]);
+  database().run(`
+    INSERT INTO access_codes (telegramId, codeHash, createdAt)
+    VALUES (?, ?, ?)
+  `, [telegramId, codeHash, now]);
+  database().run(`
+    INSERT INTO users (telegramId, username, plan, accessCodeHash, createdAt)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(telegramId) DO UPDATE SET accessCodeHash = excluded.accessCodeHash
+  `, [telegramId, null, "free", codeHash, now]);
+  logSystem("info", `Access code generated for ${telegramId}`, "access");
+  persist();
+  return code;
+}
+
+export function verifyAccessCode(telegramId: string, code: string): boolean {
+  const user = getUser(telegramId);
+  if (!user?.accessCodeHash || !code) return false;
+  const incoming = hashAccessCode(code.trim());
+  try {
+    return crypto.timingSafeEqual(Buffer.from(incoming), Buffer.from(user.accessCodeHash));
+  } catch {
+    return false;
+  }
+}
+
+export function getSubscriptions(limit = 20): SubscriptionRecord[] {
+  return selectAll<SubscriptionRecord>("SELECT * FROM subscriptions ORDER BY startedAt DESC LIMIT ?", [limit]);
+}
+
+export function logSystem(level: "info" | "warn" | "error", message: string, context?: string) {
+  if (!db) return;
+  database().run(`
+    INSERT INTO system_logs (level, message, context, createdAt)
+    VALUES (?, ?, ?, ?)
+  `, [level, message, context ?? null, new Date().toISOString()]);
+  persist();
+}
+
+export function getSystemLogs(limit = 40): SystemLogRecord[] {
+  return selectAll<SystemLogRecord>("SELECT * FROM system_logs ORDER BY createdAt DESC LIMIT ?", [limit]);
 }
 
 export function getRecentAlerts(limit = 25): AlertRecord[] {

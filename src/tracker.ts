@@ -240,7 +240,9 @@ class ChainTracker {
       return "SELL";
     }
 
-    return "TRANSFER";
+    if (input.isReceiver) return "TOKEN_RECEIVE";
+    if (input.isSender) return "TOKEN_SEND";
+    return "NEW_WALLET_ACTIVITY";
   }
 
   private async handleBlock(blockNumber: number) {
